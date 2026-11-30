@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -14,6 +16,9 @@ public class JanelaPrincipal : Form
     const string UrlYtDlp = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
     const string UrlUltimaVersao = "https://api.github.com/repos/dnirow/baixae/releases/latest";
     const string UrlPerfil = "https://github.com/dnirow";
+    const string UrlRepositorio = "https://github.com/dnirow/baixae";
+    const string UrlFfmpeg = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+    const string UrlDeno = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
 
     // O yt-dlp fica em AppData\Local\baixae; os arquivos vao para Downloads\baixae.
     readonly string pastaApp = Path.Combine(
@@ -21,7 +26,9 @@ public class JanelaPrincipal : Form
     readonly string pastaDownloads = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "baixae");
 
-    string CaminhoYtDlp => Path.Combine(pastaApp, "yt-dlp.exe");
+    string CaminhoYtDlp  => Path.Combine(pastaApp, "yt-dlp.exe");
+    string FfmpegProprio => Path.Combine(pastaApp, "ffmpeg.exe");
+    string DenoProprio   => Path.Combine(pastaApp, "deno.exe");
 
     // ---------- Estado ----------
     string tipo = "video";        // "video" ou "audio"
@@ -37,6 +44,9 @@ public class JanelaPrincipal : Form
     volatile string arquivoFinal;
     volatile bool arquivoDefinitivo;
     volatile bool jaExistia;
+
+    // Informacoes da versao nova (preenchidas pela consulta ao GitHub)
+    string novaVersaoTag, novaVersaoPagina, novaVersaoExe, novaVersaoDigest;
 
     // ---------- Controles ----------
     Panel caixaLink;
@@ -206,7 +216,7 @@ public class JanelaPrincipal : Form
         linkNovaVersao.Size = new Size(540, 20);
         linkNovaVersao.TextAlign = ContentAlignment.MiddleCenter;
         linkNovaVersao.Visible = false;
-        linkNovaVersao.LinkClicked += (s, e) => AbrirNoNavegador(linkNovaVersao.Tag as string);
+        linkNovaVersao.LinkClicked += async (s, e) => await AtualizarAppAsync();
 
         // Rodape: assinatura + cafe | abrir pasta + atualizar
         var assinatura = Link("feito por dnirow · ☕ me paga um café", 40, 498, Visual.TextoFraco);
@@ -220,21 +230,28 @@ public class JanelaPrincipal : Form
             else using (var cafe = new JanelaCafe()) cafe.ShowDialog(this);
         };
 
-        linkAtualizar = Link("pasta · atualizar", 0, 498, Visual.TextoFraco);
+        linkAtualizar = Link("github · pasta · yt-dlp", 0, 498, Visual.TextoFraco);
         linkAtualizar.Links.Clear();
-        linkAtualizar.Links.Add(0, 5, "pasta");
-        linkAtualizar.Links.Add(8, 9, "atualizar");
+        linkAtualizar.Links.Add(0, 6, "github");
+        linkAtualizar.Links.Add(9, 5, "pasta");
+        linkAtualizar.Links.Add(17, 6, "ytdlp");
         linkAtualizar.Left = 500 - linkAtualizar.PreferredWidth;
+        new ToolTip().SetToolTip(linkAtualizar, "github: repositório oficial  ·  pasta: seus downloads  ·  yt-dlp: atualizar o yt-dlp");
         linkAtualizar.LinkClicked += async (s, e) =>
         {
-            if ((string)e.Link.LinkData == "pasta")
+            switch ((string)e.Link.LinkData)
             {
-                Directory.CreateDirectory(pastaDownloads);
-                Process.Start("explorer.exe", pastaDownloads);
-            }
-            else if (processo == null)
-            {
-                await RodarYtDlpAsync(new List<string> { "-U" }, "atualizando o yt-dlp...", "yt-dlp atualizado.");
+                case "github":
+                    AbrirNoNavegador(UrlRepositorio);
+                    break;
+                case "pasta":
+                    Directory.CreateDirectory(pastaDownloads);
+                    Process.Start("explorer.exe", pastaDownloads);
+                    break;
+                default:
+                    if (processo == null && File.Exists(CaminhoYtDlp))
+                        await RodarYtDlpAsync(new List<string> { "-U" }, "atualizando o yt-dlp...", "yt-dlp atualizado.");
+                    break;
             }
         };
 
@@ -353,74 +370,145 @@ public class JanelaPrincipal : Form
     {
         Directory.CreateDirectory(pastaApp);
         Directory.CreateDirectory(pastaDownloads);
+        ApagarVersaoAntiga();
 
-        temFfmpeg = ExisteNoPath("ffmpeg.exe") || File.Exists(Path.Combine(pastaApp, "ffmpeg.exe"));
-        temDeno   = ExisteNoPath("deno.exe")   || File.Exists(Path.Combine(pastaApp, "deno.exe"));
+        DetectarComponentes();
 
-        if (!File.Exists(CaminhoYtDlp))
+        // Monta a lista do que falta (o yt-dlp e sempre a copia propria do app).
+        var faltando = new List<Componente>();
+        if (!File.Exists(CaminhoYtDlp)) faltando.Add(Componente.YtDlp);
+        if (!temFfmpeg) faltando.Add(Componente.Ffmpeg);
+        if (!temDeno) faltando.Add(Componente.Deno);
+
+        if (faltando.Count > 0)
         {
-            await BaixarYtDlpAsync();
-            if (!File.Exists(CaminhoYtDlp)) return; // deu erro: a mensagem ja esta na tela
+            using var janela = new JanelaComponentes(faltando);
+            if (janela.ShowDialog(this) == DialogResult.OK)
+                await InstalarComponentesAsync(faltando);
+            DetectarComponentes();
         }
 
         var avisos = new List<string>();
-        if (!temDeno)   avisos.Add("falta o deno (youtube pode falhar): winget install DenoLand.Deno");
-        if (!temFfmpeg) avisos.Add("falta o ffmpeg (mp3 e alta qualidade): winget install --id Gyan.FFmpeg");
+        if (!File.Exists(CaminhoYtDlp)) avisos.Add("falta o yt-dlp: sem ele não dá para baixar.");
+        if (!temDeno)   avisos.Add("falta o deno: o youtube pode falhar.");
+        if (!temFfmpeg) avisos.Add("falta o ffmpeg: sem mp3 e sem alta qualidade.");
 
-        if (avisos.Count > 0) Status(string.Join(Environment.NewLine, avisos), Visual.Aviso);
-        else Status("tudo pronto.", Visual.TextoFraco);
+        if (avisos.Count > 0)
+            Status(string.Join(Environment.NewLine, avisos) + Environment.NewLine + "feche e abra o app para instalar.", Visual.Aviso);
+        else
+            Status("tudo pronto.", Visual.TextoFraco);
 
         campoLink.Focus();
     }
 
-    static bool ExisteNoPath(string arquivo)
+    // Procura o ffmpeg e o deno: primeiro na pasta do app, depois no sistema.
+    void DetectarComponentes()
     {
-        foreach (var pasta in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            try { if (File.Exists(Path.Combine(pasta.Trim(), arquivo))) return true; }
-            catch { /* pasta invalida no PATH */ }
-        }
-        return false;
+        temFfmpeg = File.Exists(FfmpegProprio) || AcharNoSistema("ffmpeg.exe") != null;
+        temDeno   = File.Exists(DenoProprio)   || AcharNoSistema("deno.exe") != null;
     }
 
-    async Task BaixarYtDlpAsync()
+    static string AcharNoSistema(string arquivo)
+    {
+        var pastas = (Environment.GetEnvironmentVariable("PATH") ?? "")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries).ToList();
+        // Onde o winget coloca os atalhos dos programas instalados por ele
+        pastas.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WinGet", "Links"));
+
+        foreach (var pasta in pastas)
+        {
+            try
+            {
+                string caminho = Path.Combine(pasta.Trim(), arquivo);
+                if (File.Exists(caminho)) return caminho;
+            }
+            catch { /* pasta invalida no PATH */ }
+        }
+        return null;
+    }
+
+    async Task InstalarComponentesAsync(List<Componente> componentes)
     {
         BloquearTela(true);
         botaoBaixar.Enabled = false;
-        Status("baixando o yt-dlp (só na primeira vez)...", Visual.TextoFraco);
-        string temporario = CaminhoYtDlp + ".tmp";
         try
         {
-            using var http = new HttpClient();
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("baixae");
-            using var resposta = await http.GetAsync(UrlYtDlp, HttpCompletionOption.ResponseHeadersRead);
-            resposta.EnsureSuccessStatusCode();
-            long? total = resposta.Content.Headers.ContentLength;
+            foreach (var c in componentes)
             {
-                await using var origem = await resposta.Content.ReadAsStreamAsync();
-                await using var destino = File.Create(temporario);
-                var buffer = new byte[81920];
-                long lidos = 0;
-                int n;
-                while ((n = await origem.ReadAsync(buffer)) > 0)
+                if (c == Componente.YtDlp)
                 {
-                    await destino.WriteAsync(buffer.AsMemory(0, n));
-                    lidos += n;
-                    if (total > 0) DefinirProgresso(lidos * 100.0 / total.Value);
+                    await BaixarArquivoAsync(UrlYtDlp, CaminhoYtDlp, "yt-dlp");
+                }
+                else
+                {
+                    string zip = Path.Combine(pastaApp, c.Nome + ".zip");
+                    await BaixarArquivoAsync(c == Componente.Ffmpeg ? UrlFfmpeg : UrlDeno, zip, c.Nome);
+                    Status($"preparando {c.Nome}...", Visual.TextoFraco);
+                    string[] quero = c == Componente.Ffmpeg ? new[] { "ffmpeg.exe", "ffprobe.exe" } : new[] { "deno.exe" };
+                    await Task.Run(() => ExtrairDoZip(zip, quero));
+                    File.Delete(zip);
                 }
             }
-            File.Move(temporario, CaminhoYtDlp, true);
             DefinirProgresso(0);
         }
         catch (Exception ex)
         {
-            Status("não consegui baixar o yt-dlp: " + ex.Message, Visual.Erro);
+            DefinirProgresso(0);
+            Status("não consegui instalar: " + ex.Message, Visual.Erro);
+            await Task.Delay(3000);
         }
         finally
         {
             BloquearTela(false);
             botaoBaixar.Enabled = true;
         }
+    }
+
+    // Tira do .zip so os arquivos que interessam e coloca na pasta do app.
+    void ExtrairDoZip(string zip, string[] arquivos)
+    {
+        using var arquivoZip = ZipFile.OpenRead(zip);
+        foreach (var entrada in arquivoZip.Entries)
+        {
+            if (arquivos.Contains(entrada.Name, StringComparer.OrdinalIgnoreCase))
+                entrada.ExtractToFile(Path.Combine(pastaApp, entrada.Name), true);
+        }
+    }
+
+    // Baixa um arquivo mostrando o progresso. Grava primeiro num .tmp para nao deixar arquivo quebrado.
+    async Task BaixarArquivoAsync(string url, string destino, string nome)
+    {
+        Status($"baixando {nome}...", Visual.TextoFraco);
+        string temporario = destino + ".tmp";
+
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("baixae");
+        using var resposta = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        resposta.EnsureSuccessStatusCode();
+        long? total = resposta.Content.Headers.ContentLength;
+        {
+            await using var origem = await resposta.Content.ReadAsStreamAsync();
+            await using var saida = File.Create(temporario);
+            var buffer = new byte[81920];
+            long lidos = 0;
+            int n, ultimaPct = -1;
+            while ((n = await origem.ReadAsync(buffer)) > 0)
+            {
+                await saida.WriteAsync(buffer.AsMemory(0, n));
+                lidos += n;
+                if (total > 0)
+                {
+                    int pct = (int)(lidos * 100 / total.Value);
+                    if (pct != ultimaPct)
+                    {
+                        ultimaPct = pct;
+                        DefinirProgresso(pct);
+                        Status($"baixando {nome}... {pct}%  ·  {lidos / 1048576.0:0} de {total.Value / 1048576.0:0} MB", Visual.TextoFraco);
+                    }
+                }
+            }
+        }
+        File.Move(temporario, destino, true);
     }
 
     // Pergunta ao GitHub (API) qual e a versao mais nova. Se falhar, nao faz nada.
@@ -433,21 +521,110 @@ public class JanelaPrincipal : Form
             string json = await http.GetStringAsync(UrlUltimaVersao);
 
             using var doc = JsonDocument.Parse(json);
-            string tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
-            string url = doc.RootElement.GetProperty("html_url").GetString();
+            var raiz = doc.RootElement;
+            string tag = raiz.GetProperty("tag_name").GetString() ?? "";
 
             var atual = Normalizar(typeof(JanelaPrincipal).Assembly.GetName().Version);
-            if (Version.TryParse(tag.TrimStart('v', 'V'), out var remota) && Normalizar(remota) > atual)
+            if (!Version.TryParse(tag.TrimStart('v', 'V'), out var remota) || Normalizar(remota) <= atual)
+                return;
+
+            novaVersaoTag = tag;
+            novaVersaoPagina = raiz.GetProperty("html_url").GetString();
+            foreach (var arquivo in raiz.GetProperty("assets").EnumerateArray())
             {
-                linkNovaVersao.Text = $"nova versão disponível ({tag}) · baixar";
-                linkNovaVersao.Tag = url;
-                linkNovaVersao.Visible = true;
+                if (arquivo.GetProperty("name").GetString() == "Baixae.exe")
+                {
+                    novaVersaoExe = arquivo.GetProperty("browser_download_url").GetString();
+                    if (arquivo.TryGetProperty("digest", out var digest) && digest.ValueKind == JsonValueKind.String)
+                        novaVersaoDigest = digest.GetString();
+                }
             }
+
+            linkNovaVersao.Text = $"nova versão disponível ({tag}) · atualizar agora";
+            linkNovaVersao.Visible = true;
         }
         catch { /* sem internet ou sem release: tudo bem */ }
     }
 
     static Version Normalizar(Version v) => v == null ? new Version(0, 0, 0) : new Version(v.Major, v.Minor, Math.Max(v.Build, 0));
+
+    // Atualizacao com um clique: baixa o .exe novo, confere o SHA-256 e troca o arquivo.
+    async Task AtualizarAppAsync()
+    {
+        bool podeAtualizarSozinho = novaVersaoExe != null
+            && novaVersaoDigest != null
+            && novaVersaoDigest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase);
+#if DEBUG
+        podeAtualizarSozinho = false; // rodando pelo "dotnet run": so abre a pagina
+#endif
+        if (!podeAtualizarSozinho)
+        {
+            AbrirNoNavegador(novaVersaoPagina);
+            return;
+        }
+        if (processo != null)
+        {
+            Status("espere o download atual terminar para atualizar.", Visual.Aviso);
+            return;
+        }
+
+        var resposta = MessageBox.Show(this,
+            $"atualizar o baixaê para a {novaVersaoTag}?\n\no app vai baixar a nova versão do repositório oficial no GitHub, conferir o arquivo e reiniciar sozinho.",
+            "baixaê", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (resposta != DialogResult.Yes) return;
+
+        string exe = Environment.ProcessPath;
+        string novo = exe + ".new";
+        string velho = CaminhoVersaoAntiga(exe);
+
+        BloquearTela(true);
+        botaoBaixar.Enabled = false;
+        try
+        {
+            await BaixarArquivoAsync(novaVersaoExe, novo, "a nova versão");
+
+            // Confere se o arquivo e exatamente o publicado no GitHub
+            string hash;
+            using (var arquivo = File.OpenRead(novo))
+                hash = Convert.ToHexString(await SHA256.HashDataAsync(arquivo)).ToLowerInvariant();
+
+            if (hash != novaVersaoDigest.Substring(7).ToLowerInvariant())
+            {
+                File.Delete(novo);
+                throw new Exception("o arquivo baixado não confere com o do GitHub. nada foi alterado.");
+            }
+
+            // O Windows nao deixa apagar um .exe aberto, mas deixa renomear.
+            if (File.Exists(velho)) File.Delete(velho);
+            File.Move(exe, velho);
+            File.Move(novo, exe);
+
+            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+            Application.Exit();
+        }
+        catch (Exception ex)
+        {
+            try { if (!File.Exists(exe) && File.Exists(velho)) File.Move(velho, exe); } catch { }
+            DefinirProgresso(0);
+            Status("não consegui atualizar: " + ex.Message, Visual.Erro);
+            BloquearTela(false);
+            botaoBaixar.Enabled = true;
+        }
+    }
+
+    static string CaminhoVersaoAntiga(string exe) =>
+        Path.Combine(Path.GetDirectoryName(exe) ?? "", Path.GetFileNameWithoutExtension(exe) + ".old.exe");
+
+    // Depois de uma atualizacao, apaga a versao antiga que ficou para tras.
+    static void ApagarVersaoAntiga()
+    {
+        try
+        {
+            string velho = CaminhoVersaoAntiga(Environment.ProcessPath);
+            if (File.Exists(velho)) File.Delete(velho);
+        }
+        catch { /* ainda em uso: tenta de novo na proxima vez */ }
+    }
 
     async Task AoClicarBaixarAsync()
     {
@@ -465,8 +642,8 @@ public class JanelaPrincipal : Form
     {
         string link = campoLink.Text.Trim();
         if (link == "") { Status("cole um link primeiro.", Visual.Aviso); return; }
-        if (!File.Exists(CaminhoYtDlp)) { Status("yt-dlp não encontrado. feche e abra o app com internet.", Visual.Erro); return; }
-        if (tipo == "audio" && !temFfmpeg) { Status("para mp3 é preciso o ffmpeg: winget install --id Gyan.FFmpeg", Visual.Aviso); return; }
+        if (!File.Exists(CaminhoYtDlp)) { Status("yt-dlp não encontrado. feche e abra o app para instalar.", Visual.Erro); return; }
+        if (tipo == "audio" && !temFfmpeg) { Status("para mp3 é preciso o ffmpeg. feche e abra o app para instalar.", Visual.Aviso); return; }
 
         var argumentos = MontarArgumentos();
         argumentos.Add("--no-playlist");
@@ -475,10 +652,15 @@ public class JanelaPrincipal : Form
         // No video, a resolucao entra no nome (ex.: "Musica (720p).mp4").
         string modeloNome = tipo == "video" ? "%(title)s (%(height)sp).%(ext)s" : "%(title)s.%(ext)s";
         argumentos.Add(Path.Combine(pastaDownloads, modeloNome));
-        if (File.Exists(Path.Combine(pastaApp, "ffmpeg.exe")))
+        if (File.Exists(FfmpegProprio))
         {
             argumentos.Add("--ffmpeg-location");
             argumentos.Add(pastaApp);
+        }
+        if (File.Exists(DenoProprio))
+        {
+            argumentos.Add("--js-runtimes");
+            argumentos.Add("deno:" + DenoProprio);
         }
         argumentos.Add(link);
 

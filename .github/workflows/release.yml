@@ -1,0 +1,36 @@
+# Quando uma tag "v..." e enviada (ex.: v1.3.0), o GitHub compila o baixaê
+# a partir do codigo publico e anexa o Baixae.exe na Release.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Baixar o codigo
+        uses: actions/checkout@v4
+
+      - name: Instalar o .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Compilar o Baixae.exe
+        shell: pwsh
+        run: |
+          $versao = "${{ github.ref_name }}".TrimStart("v")
+          dotnet publish -c Release -r win-x64 -p:PublishSingleFile=true --self-contained true -p:EnableCompressionInSingleFile=true -p:Version=$versao -o publicar
+
+      - name: Publicar a Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: baixaê ${{ github.ref_name }}
+          files: publicar/Baixae.exe
+          generate_release_notes: true
