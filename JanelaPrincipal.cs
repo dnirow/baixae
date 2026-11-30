@@ -13,7 +13,7 @@ public class JanelaPrincipal : Form
     static readonly Color CorFundo      = Color.FromArgb(24, 24, 37);
     static readonly Color CorCampo      = Color.FromArgb(49, 50, 68);
     static readonly Color CorBotao      = Color.FromArgb(58, 60, 82);
-    static readonly Color CorDestaque   = Color.FromArgb(137, 87, 229);
+    static readonly Color CorDestaque   = Color.FromArgb(59, 130, 246);
     static readonly Color CorTexto      = Color.FromArgb(205, 214, 244);
     static readonly Color CorTextoFraco = Color.FromArgb(147, 153, 178);
     static readonly Color CorOk         = Color.FromArgb(166, 227, 161);
@@ -96,7 +96,7 @@ public class JanelaPrincipal : Form
         campoLink = new TextBox
         {
             Location = new Point(30, 120),
-            Size = new Size(460, 30),
+            Size = new Size(370, 30),
             Font = new Font("Segoe UI", 11F),
             BackColor = CorCampo,
             ForeColor = Color.White,
@@ -104,6 +104,19 @@ public class JanelaPrincipal : Form
             PlaceholderText = "https://www.youtube.com/watch?v=..."
         };
         Controls.Add(campoLink);
+                var botaoColar = new Button
+        {
+            Text = "Colar",
+            Location = new Point(410, 120),
+            Size = new Size(80, 29),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = CorBotao,
+            ForeColor = Color.White,
+            Cursor = Cursors.Hand
+        };
+        botaoColar.FlatAppearance.BorderSize = 0;
+        botaoColar.Click += (s, e) => campoLink.Text = Clipboard.GetText();
+        Controls.Add(botaoColar);   
 
         // Formato
         Rotulo("FORMATO", 31, 162, 8.5F, FontStyle.Bold, CorTextoFraco);
