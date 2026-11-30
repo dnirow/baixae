@@ -6,9 +6,15 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
-    <AssemblyName>BaixadorSimples</AssemblyName>
-    <RootNamespace>BaixadorSimples</RootNamespace>
-    <Version>1.0.0</Version>
+    <AssemblyName>Baixae</AssemblyName>
+    <RootNamespace>Baixae</RootNamespace>
+    <Product>baixaê</Product>
+    <Authors>dnirow</Authors>
+    <Version>1.2.0</Version>
+
+    <!-- Privacidade: nao grava no .exe o caminho da pasta onde foi compilado -->
+    <DebugType>none</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
   </PropertyGroup>
 
 </Project>

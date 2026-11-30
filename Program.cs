@@ -1,4 +1,4 @@
-namespace BaixadorSimples;
+namespace Baixae;
 
 static class Program
 {

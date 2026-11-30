@@ -1,59 +1,66 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace BaixadorSimples;
+namespace Baixae;
 
-// A classe JanelaPrincipal e o "molde" da nossa janela.
-// Ela herda de Form, a classe de janela pronta do Windows Forms (heranca!).
+// A janela principal do baixaê.
 public class JanelaPrincipal : Form
 {
-    // ---------- Cores ----------
-    static readonly Color CorFundo      = Color.FromArgb(24, 24, 37);
-    static readonly Color CorCampo      = Color.FromArgb(49, 50, 68);
-    static readonly Color CorBotao      = Color.FromArgb(58, 60, 82);
-    static readonly Color CorDestaque   = Color.FromArgb(59, 130, 246);
-    static readonly Color CorTexto      = Color.FromArgb(205, 214, 244);
-    static readonly Color CorTextoFraco = Color.FromArgb(147, 153, 178);
-    static readonly Color CorOk         = Color.FromArgb(166, 227, 161);
-    static readonly Color CorErro       = Color.FromArgb(243, 139, 168);
-    static readonly Color CorAviso      = Color.FromArgb(249, 226, 175);
+    // ---------- Configuracoes ----------
+    const string UrlYtDlp = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+    const string UrlUltimaVersao = "https://api.github.com/repos/dnirow/baixae/releases/latest";
+    const string UrlPerfil = "https://github.com/dnirow";
 
-    // ---------- Caminhos ----------
-    // O yt-dlp fica guardado na pasta do usuario (AppData\Local\BaixadorSimples).
+    // O yt-dlp fica em AppData\Local\baixae; os arquivos vao para Downloads\baixae.
     readonly string pastaApp = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BaixadorSimples");
-
-    // Os arquivos baixados vao para Downloads\Baixador Simples.
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "baixae");
     readonly string pastaDownloads = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Baixador Simples");
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "baixae");
 
     string CaminhoYtDlp => Path.Combine(pastaApp, "yt-dlp.exe");
 
-    const string UrlYtDlp = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
-
-    // ---------- Estado (as escolhas do usuario) ----------
-    string tipo = "video";       // "video" ou "audio"
-    string qualidade = "alta";   // "alta", "media" ou "baixa"
+    // ---------- Estado ----------
+    string tipo = "video";        // "video" ou "audio"
+    string qualidade = "alta";    // "alta", "media" ou "baixa"
     bool temFfmpeg;
     bool temDeno;
-    Process processo;            // o yt-dlp rodando no momento (null = nada rodando)
-    volatile string ultimoErro;
+    Process processo;             // o yt-dlp rodando agora (null = nada rodando)
+    bool cancelado;
+    DateTime inicioDownload;
 
-    // ---------- Controles da tela ----------
+    // Preenchidos enquanto o yt-dlp trabalha (em outra thread, por isso "volatile")
+    volatile string ultimoErro;
+    volatile string arquivoFinal;
+    volatile bool arquivoDefinitivo;
+    volatile bool jaExistia;
+
+    // ---------- Controles ----------
+    Panel caixaLink;
     TextBox campoLink;
-    Button botaoBaixar;
+    BotaoPilula botaoBaixar;
     Label rotuloDica;
     Label rotuloStatus;
     Panel trilhoProgresso;
     Panel barraProgresso;
+    LinkLabel linkNovaVersao;
     LinkLabel linkAtualizar;
-    readonly List<Button> botoesTipo = new();
-    readonly List<Button> botoesQualidade = new();
+    readonly List<BotaoPilula> botoesTipo = new();
+    readonly List<BotaoPilula> botoesQualidade = new();
+    readonly List<Control> bloqueaveis = new();
 
-    static readonly Regex RegexProgresso   = new(@"\[download\]\s+(\d+(?:\.\d+)?)%");
-    static readonly Regex RegexVelocidade  = new(@"at\s+(\S+/s)");
+    // ---------- Regex para ler o que o yt-dlp escreve ----------
+    static readonly Regex RxProgresso  = new(@"\[download\]\s+(\d+(?:\.\d+)?)%");
+    static readonly Regex RxVelocidade = new(@"at\s+(\S+/s)");
+    static readonly Regex RxMerger     = new(@"^\[Merger\] Merging formats into ""(.+)""$");
+    static readonly Regex RxExtract    = new(@"^\[ExtractAudio\] Destination: (.+)$");
+    static readonly Regex RxDestino    = new(@"^\[download\] Destination: (.+)$");
+    static readonly Regex RxJaExiste   = new(@"^\[download\] (.+) has already been downloaded");
+    static readonly Regex RxResolucao  = new(@"\((\d+)p\)\.\w+$");
+    static readonly Regex RxParcial    = new(@"(\.part|\.ytdl|\.part-Frag\d+.*|\.temp\.\w+|\.f\d+(-\d+)?\.\w+)$");
 
     public JanelaPrincipal()
     {
@@ -61,22 +68,24 @@ public class JanelaPrincipal : Form
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
 
-        Text = "Baixador Simples";
-        ClientSize = new Size(520, 482);
+        Text = "baixaê";
+        ClientSize = new Size(540, 530);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
-        BackColor = CorFundo;
-        ForeColor = CorTexto;
-        Font = new Font("Segoe UI", 10F);
+        BackColor = Visual.Fundo;
+        ForeColor = Visual.Branco;
+        Font = Visual.Mono(10F);
 
         MontarTela();
         ResumeLayout(false);
 
-        // Quando a janela aparecer, prepara tudo (verifica dependencias, baixa o yt-dlp se precisar).
-        Shown += async (s, e) => await PrepararAsync();
+        Shown += async (s, e) =>
+        {
+            await PrepararAsync();
+            await VerificarNovaVersaoAsync();
+        };
 
-        // Se fechar a janela no meio de um download, encerra o yt-dlp.
         FormClosing += (s, e) =>
         {
             try { if (processo != null && !processo.HasExited) processo.Kill(true); } catch { }
@@ -84,185 +93,233 @@ public class JanelaPrincipal : Form
     }
 
     // =====================================================================
-    //  MONTAGEM DA TELA (o "frontend")
+    //  MONTAGEM DA TELA (frontend)
     // =====================================================================
     void MontarTela()
     {
-        Rotulo("Baixador Simples", 28, 18, 20F, FontStyle.Bold, Color.White);
-        Rotulo("Cole o link, escolha o formato e a qualidade.", 31, 60, 9.5F, FontStyle.Regular, CorTextoFraco);
+        // Titulo
+        Controls.Add(new Label
+        {
+            Text = "baixaê",
+            Font = Visual.Mono(28F, FontStyle.Bold),
+            ForeColor = Visual.Branco,
+            Location = new Point(0, 26),
+            Size = new Size(540, 56),
+            TextAlign = ContentAlignment.MiddleCenter
+        });
+        Controls.Add(new Label
+        {
+            Text = "cole o link, escolha e baixe.",
+            Font = Visual.Mono(9F),
+            ForeColor = Visual.TextoFraco,
+            Location = new Point(0, 82),
+            Size = new Size(540, 22),
+            TextAlign = ContentAlignment.MiddleCenter
+        });
 
-        // Link
-        Rotulo("LINK", 31, 98, 8.5F, FontStyle.Bold, CorTextoFraco);
+        // Caixa do link (borda arredondada desenhada por nos)
+        caixaLink = new Panel { Location = new Point(40, 124), Size = new Size(370, 42), BackColor = Visual.Fundo };
         campoLink = new TextBox
         {
-            Location = new Point(30, 120),
-            Size = new Size(370, 30),
-            Font = new Font("Segoe UI", 11F),
-            BackColor = CorCampo,
-            ForeColor = Color.White,
-            BorderStyle = BorderStyle.FixedSingle,
-            PlaceholderText = "https://www.youtube.com/watch?v=..."
+            BorderStyle = BorderStyle.None,
+            BackColor = Visual.Fundo,
+            ForeColor = Visual.Branco,
+            Font = Visual.Mono(10.5F),
+            PlaceholderText = "cole o link aqui",
+            Location = new Point(16, 12),
+            Width = 338
         };
-        Controls.Add(campoLink);
-                var botaoColar = new Button
+        caixaLink.Controls.Add(campoLink);
+        caixaLink.Layout += (s, e) =>
         {
-            Text = "Colar",
-            Location = new Point(410, 120),
-            Size = new Size(80, 29),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = CorBotao,
-            ForeColor = Color.White,
-            Cursor = Cursors.Hand
+            campoLink.Left = 16;
+            campoLink.Width = caixaLink.Width - 32;
+            campoLink.Top = (caixaLink.Height - campoLink.Height) / 2;
         };
-        botaoColar.FlatAppearance.BorderSize = 0;
-        botaoColar.Click += (s, e) => campoLink.Text = Clipboard.GetText();
-        Controls.Add(botaoColar);   
+        caixaLink.Paint += DesenharBordaDoLink;
+        campoLink.Enter += (s, e) => caixaLink.Invalidate();
+        campoLink.Leave += (s, e) => caixaLink.Invalidate();
+        campoLink.KeyDown += async (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await AoClicarBaixarAsync();
+            }
+        };
+        Controls.Add(caixaLink);
+        bloqueaveis.Add(campoLink);
+
+        var botaoColar = Pilula("colar", 420, 124, 80, 42);
+        botaoColar.Click += (s, e) =>
+        {
+            if (Clipboard.ContainsText()) campoLink.Text = Clipboard.GetText().Trim();
+        };
+        bloqueaveis.Add(botaoColar);
 
         // Formato
-        Rotulo("FORMATO", 31, 162, 8.5F, FontStyle.Bold, CorTextoFraco);
-        botoesTipo.Add(BotaoOpcao("Vídeo", "video", 30, 184, 226, valor => tipo = valor));
-        botoesTipo.Add(BotaoOpcao("Áudio (MP3)", "audio", 264, 184, 226, valor => tipo = valor));
+        Rotulo("formato", 42, 184);
+        botoesTipo.Add(Opcao("vídeo", "video", 40, 206, 226, true));
+        botoesTipo.Add(Opcao("áudio (mp3)", "audio", 274, 206, 226, true));
 
         // Qualidade
-        Rotulo("QUALIDADE", 31, 236, 8.5F, FontStyle.Bold, CorTextoFraco);
-        botoesQualidade.Add(BotaoOpcao("Alta", "alta", 30, 258, 148, valor => qualidade = valor));
-        botoesQualidade.Add(BotaoOpcao("Média", "media", 186, 258, 148, valor => qualidade = valor));
-        botoesQualidade.Add(BotaoOpcao("Baixa", "baixa", 342, 258, 148, valor => qualidade = valor));
+        Rotulo("qualidade", 42, 256);
+        botoesQualidade.Add(Opcao("alta", "alta", 40, 278, 148, false));
+        botoesQualidade.Add(Opcao("média", "media", 196, 278, 148, false));
+        botoesQualidade.Add(Opcao("baixa", "baixa", 352, 278, 148, false));
 
-        rotuloDica = Rotulo("", 31, 302, 9F, FontStyle.Regular, CorTextoFraco);
-
-        // Botao principal
-        botaoBaixar = new Button
+        rotuloDica = new Label
         {
-            Text = "Baixar",
-            Location = new Point(30, 334),
-            Size = new Size(460, 46),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = CorDestaque,
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 11F, FontStyle.Bold),
-            Cursor = Cursors.Hand
+            Font = Visual.Mono(8.5F),
+            ForeColor = Visual.TextoFraco,
+            Location = new Point(40, 322),
+            Size = new Size(460, 20),
+            TextAlign = ContentAlignment.MiddleCenter
         };
-        botaoBaixar.FlatAppearance.BorderSize = 0;
-        botaoBaixar.FlatAppearance.MouseOverBackColor = Clarear(CorDestaque, 18);
-        botaoBaixar.FlatAppearance.MouseDownBackColor = Clarear(CorDestaque, 30);
-        botaoBaixar.Click += async (s, e) => await BaixarAsync();
-        Controls.Add(botaoBaixar);
-        AcceptButton = botaoBaixar; // Enter no campo de link = clicar em Baixar
+        Controls.Add(rotuloDica);
 
-        // Barra de progresso feita com dois paineis (trilho + preenchimento)
-        trilhoProgresso = new Panel { Location = new Point(30, 396), Size = new Size(460, 6), BackColor = CorCampo };
-        barraProgresso = new Panel { Location = new Point(0, 0), Size = new Size(0, 6), BackColor = CorDestaque };
+        // Botao principal (vira "cancelar" durante o download)
+        botaoBaixar = Pilula("baixar", 40, 352, 460, 48);
+        botaoBaixar.Destaque = true;
+        botaoBaixar.Font = Visual.Mono(11F, FontStyle.Bold);
+        botaoBaixar.Click += async (s, e) => await AoClicarBaixarAsync();
+
+        // Barra de progresso
+        trilhoProgresso = new Panel { Location = new Point(40, 416), Size = new Size(460, 4), BackColor = Visual.Pilula };
+        barraProgresso = new Panel { Location = new Point(0, 0), Size = new Size(0, 4), BackColor = Visual.Branco };
         trilhoProgresso.Controls.Add(barraProgresso);
         Controls.Add(trilhoProgresso);
 
         rotuloStatus = new Label
         {
-            Location = new Point(30, 410),
+            Font = Visual.Mono(8.5F),
+            ForeColor = Visual.TextoFraco,
+            Location = new Point(40, 428),
             Size = new Size(460, 36),
-            Font = new Font("Segoe UI", 9F),
-            ForeColor = CorTextoFraco
+            TextAlign = ContentAlignment.TopCenter
         };
         Controls.Add(rotuloStatus);
 
-        // Rodape
-        var linkPasta = Link("Abrir pasta de downloads", 30, 452);
-        linkPasta.LinkClicked += (s, e) =>
+        // Aviso de versao nova (escondido ate existir uma)
+        linkNovaVersao = Link("", 0, 466, Visual.Aviso);
+        linkNovaVersao.AutoSize = false;
+        linkNovaVersao.Size = new Size(540, 20);
+        linkNovaVersao.TextAlign = ContentAlignment.MiddleCenter;
+        linkNovaVersao.Visible = false;
+        linkNovaVersao.LinkClicked += (s, e) => AbrirNoNavegador(linkNovaVersao.Tag as string);
+
+        // Rodape: assinatura + cafe | abrir pasta + atualizar
+        var assinatura = Link("feito por dnirow · ☕ me paga um café", 40, 498, Visual.TextoFraco);
+        assinatura.Links.Clear();
+        assinatura.Links.Add(10, 6, "perfil");
+        int inicioCafe = assinatura.Text.IndexOf('☕');
+        assinatura.Links.Add(inicioCafe, assinatura.Text.Length - inicioCafe, "cafe");
+        assinatura.LinkClicked += (s, e) =>
         {
-            Directory.CreateDirectory(pastaDownloads);
-            Process.Start("explorer.exe", pastaDownloads);
+            if ((string)e.Link.LinkData == "perfil") AbrirNoNavegador(UrlPerfil);
+            else using (var cafe = new JanelaCafe()) cafe.ShowDialog(this);
         };
 
-        linkAtualizar = Link("Atualizar yt-dlp", 0, 452);
-        linkAtualizar.Left = 490 - linkAtualizar.PreferredWidth;
+        linkAtualizar = Link("pasta · atualizar", 0, 498, Visual.TextoFraco);
+        linkAtualizar.Links.Clear();
+        linkAtualizar.Links.Add(0, 5, "pasta");
+        linkAtualizar.Links.Add(8, 9, "atualizar");
+        linkAtualizar.Left = 500 - linkAtualizar.PreferredWidth;
         linkAtualizar.LinkClicked += async (s, e) =>
-            await RodarYtDlpAsync(new List<string> { "-U" }, "Atualizando o yt-dlp...", "yt-dlp atualizado.");
+        {
+            if ((string)e.Link.LinkData == "pasta")
+            {
+                Directory.CreateDirectory(pastaDownloads);
+                Process.Start("explorer.exe", pastaDownloads);
+            }
+            else if (processo == null)
+            {
+                await RodarYtDlpAsync(new List<string> { "-U" }, "atualizando o yt-dlp...", "yt-dlp atualizado.");
+            }
+        };
 
         AtualizarSelecao();
     }
 
-    Label Rotulo(string texto, int x, int y, float tamanho, FontStyle estilo, Color cor)
+    void DesenharBordaDoLink(object sender, PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var cor = campoLink.Focused ? Visual.Branco : Visual.Borda;
+        var r = new Rectangle(1, 1, caixaLink.Width - 3, caixaLink.Height - 3);
+        using var caminho = Visual.Arredondado(r, 12);
+        using var caneta = new Pen(cor, 1.5F);
+        g.DrawPath(caneta, caminho);
+    }
+
+    Label Rotulo(string texto, int x, int y)
     {
         var r = new Label
         {
             Text = texto,
+            Font = Visual.Mono(8.5F),
+            ForeColor = Visual.TextoFraco,
             Location = new Point(x, y),
-            AutoSize = true,
-            Font = new Font("Segoe UI", tamanho, estilo),
-            ForeColor = cor
+            AutoSize = true
         };
         Controls.Add(r);
         return r;
     }
 
-    LinkLabel Link(string texto, int x, int y)
+    LinkLabel Link(string texto, int x, int y, Color cor)
     {
         var l = new LinkLabel
         {
             Text = texto,
+            Font = Visual.Mono(8.5F),
             Location = new Point(x, y),
             AutoSize = true,
-            Font = new Font("Segoe UI", 9F),
-            LinkColor = CorTextoFraco,
-            ActiveLinkColor = CorTexto,
-            DisabledLinkColor = CorCampo,
+            ForeColor = cor,
+            LinkColor = cor,
+            ActiveLinkColor = Visual.Branco,
+            DisabledLinkColor = Visual.Desativado,
             LinkBehavior = LinkBehavior.HoverUnderline
         };
         Controls.Add(l);
         return l;
     }
 
-    // Cria um botao de opcao (tipo "liga/desliga" em grupo).
-    Button BotaoOpcao(string texto, string valor, int x, int y, int largura, Action<string> aoEscolher)
+    BotaoPilula Pilula(string texto, int x, int y, int largura, int altura)
     {
-        var b = new Button
-        {
-            Text = texto,
-            Tag = valor,
-            Location = new Point(x, y),
-            Size = new Size(largura, 38),
-            FlatStyle = FlatStyle.Flat,
-            ForeColor = Color.White,
-            Cursor = Cursors.Hand
-        };
-        b.FlatAppearance.BorderSize = 0;
-        b.Click += (s, e) =>
-        {
-            aoEscolher(valor);
-            AtualizarSelecao();
-        };
+        var b = new BotaoPilula { Text = texto, Location = new Point(x, y), Size = new Size(largura, altura) };
         Controls.Add(b);
         return b;
     }
 
-    // Pinta de roxo o botao escolhido e atualiza a dica de qualidade.
+    BotaoPilula Opcao(string texto, string valor, int x, int y, int largura, bool ehTipo)
+    {
+        var b = Pilula(texto, x, y, largura, 38);
+        b.Tag = valor;
+        b.Click += (s, e) =>
+        {
+            if (ehTipo) tipo = valor; else qualidade = valor;
+            AtualizarSelecao();
+        };
+        bloqueaveis.Add(b);
+        return b;
+    }
+
+    // Marca o botao escolhido e explica a qualidade.
     void AtualizarSelecao()
     {
-        foreach (var b in botoesTipo) Pintar(b, (string)b.Tag == tipo);
-        foreach (var b in botoesQualidade) Pintar(b, (string)b.Tag == qualidade);
+        foreach (var b in botoesTipo) b.Selecionado = (string)b.Tag == tipo;
+        foreach (var b in botoesQualidade) b.Selecionado = (string)b.Tag == qualidade;
 
         rotuloDica.Text = (tipo, qualidade) switch
         {
-            ("video", "alta")  => "Melhor qualidade disponível (arquivo maior).",
-            ("video", "media") => "Até 720p: equilíbrio entre qualidade e tamanho.",
-            ("video", "baixa") => "Menor qualidade disponível (arquivo menor).",
-            ("audio", "alta")  => "MP3 em alta qualidade (cerca de 245 kbps).",
-            ("audio", "media") => "MP3 em qualidade média (cerca de 130 kbps).",
-            _                  => "MP3 leve (cerca de 65 kbps)."
+            ("video", "alta")  => "a melhor resolução disponível (até 4K)",
+            ("video", "media") => "até 720p, equilíbrio entre qualidade e tamanho",
+            ("video", "baixa") => "até 360p, arquivo leve",
+            ("audio", "alta")  => "mp3 ~245 kbps (limitado à qualidade original)",
+            ("audio", "media") => "mp3 ~130 kbps",
+            _                  => "mp3 ~65 kbps, arquivo leve"
         };
     }
-
-    void Pintar(Button b, bool selecionado)
-    {
-        var cor = selecionado ? CorDestaque : CorBotao;
-        b.BackColor = cor;
-        b.FlatAppearance.MouseOverBackColor = Clarear(cor, 18);
-        b.FlatAppearance.MouseDownBackColor = Clarear(cor, 30);
-        b.Font = new Font("Segoe UI", 10F, selecionado ? FontStyle.Bold : FontStyle.Regular);
-    }
-
-    static Color Clarear(Color c, int quanto) => Color.FromArgb(
-        Math.Min(255, c.R + quanto), Math.Min(255, c.G + quanto), Math.Min(255, c.B + quanto));
 
     void Status(string texto, Color cor)
     {
@@ -278,16 +335,19 @@ public class JanelaPrincipal : Form
 
     void BloquearTela(bool ocupado)
     {
-        botaoBaixar.Enabled = !ocupado;
-        botaoBaixar.Text = ocupado ? "Aguarde..." : "Baixar";
-        campoLink.Enabled = !ocupado;
+        foreach (var c in bloqueaveis) c.Enabled = !ocupado;
         linkAtualizar.Enabled = !ocupado;
-        foreach (var b in botoesTipo) b.Enabled = !ocupado;
-        foreach (var b in botoesQualidade) b.Enabled = !ocupado;
+        botaoBaixar.Text = ocupado ? "cancelar" : "baixar";
+    }
+
+    static void AbrirNoNavegador(string url)
+    {
+        if (string.IsNullOrEmpty(url)) return;
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
     // =====================================================================
-    //  LOGICA (o "backend" do programa)
+    //  LOGICA (backend)
     // =====================================================================
     async Task PrepararAsync()
     {
@@ -304,26 +364,21 @@ public class JanelaPrincipal : Form
         }
 
         var avisos = new List<string>();
-        if (!temDeno)   avisos.Add("Falta o Deno (o YouTube pode falhar): winget install DenoLand.Deno");
-        if (!temFfmpeg) avisos.Add("Falta o ffmpeg (MP3 e alta qualidade): winget install --id Gyan.FFmpeg");
+        if (!temDeno)   avisos.Add("falta o deno (youtube pode falhar): winget install DenoLand.Deno");
+        if (!temFfmpeg) avisos.Add("falta o ffmpeg (mp3 e alta qualidade): winget install --id Gyan.FFmpeg");
 
-        if (avisos.Count > 0)
-            Status(string.Join(Environment.NewLine, avisos), CorAviso);
-        else
-            Status("Tudo pronto. Cole um link para começar.", CorTextoFraco);
+        if (avisos.Count > 0) Status(string.Join(Environment.NewLine, avisos), Visual.Aviso);
+        else Status("tudo pronto.", Visual.TextoFraco);
 
         campoLink.Focus();
     }
 
     static bool ExisteNoPath(string arquivo)
     {
-        var caminhos = (Environment.GetEnvironmentVariable("PATH") ?? "")
-            .Split(';', StringSplitOptions.RemoveEmptyEntries);
-
-        foreach (var pasta in caminhos)
+        foreach (var pasta in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             try { if (File.Exists(Path.Combine(pasta.Trim(), arquivo))) return true; }
-            catch { /* pasta invalida no PATH: ignora */ }
+            catch { /* pasta invalida no PATH */ }
         }
         return false;
     }
@@ -331,17 +386,16 @@ public class JanelaPrincipal : Form
     async Task BaixarYtDlpAsync()
     {
         BloquearTela(true);
-        Status("Baixando o yt-dlp (só na primeira vez)...", CorTextoFraco);
+        botaoBaixar.Enabled = false;
+        Status("baixando o yt-dlp (só na primeira vez)...", Visual.TextoFraco);
         string temporario = CaminhoYtDlp + ".tmp";
-
         try
         {
             using var http = new HttpClient();
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("BaixadorSimples/1.0");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("baixae");
             using var resposta = await http.GetAsync(UrlYtDlp, HttpCompletionOption.ResponseHeadersRead);
             resposta.EnsureSuccessStatusCode();
             long? total = resposta.Content.Headers.ContentLength;
-
             {
                 await using var origem = await resposta.Content.ReadAsStreamAsync();
                 await using var destino = File.Create(temporario);
@@ -355,44 +409,72 @@ public class JanelaPrincipal : Form
                     if (total > 0) DefinirProgresso(lidos * 100.0 / total.Value);
                 }
             }
-
             File.Move(temporario, CaminhoYtDlp, true);
             DefinirProgresso(0);
         }
         catch (Exception ex)
         {
-            Status("Não consegui baixar o yt-dlp: " + ex.Message, CorErro);
+            Status("não consegui baixar o yt-dlp: " + ex.Message, Visual.Erro);
         }
         finally
         {
             BloquearTela(false);
+            botaoBaixar.Enabled = true;
         }
+    }
+
+    // Pergunta ao GitHub (API) qual e a versao mais nova. Se falhar, nao faz nada.
+    async Task VerificarNovaVersaoAsync()
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("baixae");
+            string json = await http.GetStringAsync(UrlUltimaVersao);
+
+            using var doc = JsonDocument.Parse(json);
+            string tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
+            string url = doc.RootElement.GetProperty("html_url").GetString();
+
+            var atual = Normalizar(typeof(JanelaPrincipal).Assembly.GetName().Version);
+            if (Version.TryParse(tag.TrimStart('v', 'V'), out var remota) && Normalizar(remota) > atual)
+            {
+                linkNovaVersao.Text = $"nova versão disponível ({tag}) · baixar";
+                linkNovaVersao.Tag = url;
+                linkNovaVersao.Visible = true;
+            }
+        }
+        catch { /* sem internet ou sem release: tudo bem */ }
+    }
+
+    static Version Normalizar(Version v) => v == null ? new Version(0, 0, 0) : new Version(v.Major, v.Minor, Math.Max(v.Build, 0));
+
+    async Task AoClicarBaixarAsync()
+    {
+        // Se ja esta baixando, o botao funciona como "cancelar".
+        if (processo != null)
+        {
+            cancelado = true;
+            try { processo.Kill(true); } catch { }
+            return;
+        }
+        await BaixarAsync();
     }
 
     async Task BaixarAsync()
     {
         string link = campoLink.Text.Trim();
-        if (link == "")
-        {
-            Status("Cole um link primeiro.", CorAviso);
-            return;
-        }
-        if (!File.Exists(CaminhoYtDlp))
-        {
-            Status("yt-dlp não encontrado. Feche e abra o programa com internet.", CorErro);
-            return;
-        }
-        if (tipo == "audio" && !temFfmpeg)
-        {
-            Status("Para MP3 é preciso o ffmpeg. No terminal: winget install --id Gyan.FFmpeg", CorAviso);
-            return;
-        }
+        if (link == "") { Status("cole um link primeiro.", Visual.Aviso); return; }
+        if (!File.Exists(CaminhoYtDlp)) { Status("yt-dlp não encontrado. feche e abra o app com internet.", Visual.Erro); return; }
+        if (tipo == "audio" && !temFfmpeg) { Status("para mp3 é preciso o ffmpeg: winget install --id Gyan.FFmpeg", Visual.Aviso); return; }
 
         var argumentos = MontarArgumentos();
         argumentos.Add("--no-playlist");
         argumentos.Add("--newline");
         argumentos.Add("-o");
-        argumentos.Add(Path.Combine(pastaDownloads, "%(title)s.%(ext)s"));
+        // No video, a resolucao entra no nome (ex.: "Musica (720p).mp4").
+        string modeloNome = tipo == "video" ? "%(title)s (%(height)sp).%(ext)s" : "%(title)s.%(ext)s";
+        argumentos.Add(Path.Combine(pastaDownloads, modeloNome));
         if (File.Exists(Path.Combine(pastaApp, "ffmpeg.exe")))
         {
             argumentos.Add("--ffmpeg-location");
@@ -400,14 +482,10 @@ public class JanelaPrincipal : Form
         }
         argumentos.Add(link);
 
-        string msgOk = tipo == "video"
-            ? "Pronto! Vídeo salvo em Downloads\\Baixador Simples."
-            : "Pronto! Áudio salvo em Downloads\\Baixador Simples.";
-
-        await RodarYtDlpAsync(argumentos, "Lendo o link...", msgOk);
+        await RodarYtDlpAsync(argumentos, "lendo o link...", null);
     }
 
-    // Traduz as escolhas (tipo + qualidade) em opcoes do yt-dlp.
+    // Traduz as escolhas em opcoes do yt-dlp.
     List<string> MontarArgumentos()
     {
         if (tipo == "audio")
@@ -422,13 +500,13 @@ public class JanelaPrincipal : Form
             {
                 "alta"  => "bv*+ba/b",
                 "media" => "bv*[height<=720]+ba/b[height<=720]/b",
-                _       => "wv*+wa/w"
+                _       => "bv*[height<=360]+ba/b[height<=360]/w"
             };
             return new List<string> { "-f", formato, "--merge-output-format", "mp4" };
         }
 
         // Sem ffmpeg: so formatos que ja vem com audio e video juntos.
-        string simples = qualidade switch { "alta" => "b", "media" => "b[height<=720]/b", _ => "w" };
+        string simples = qualidade switch { "alta" => "b", "media" => "b[height<=720]/b", _ => "b[height<=360]/w" };
         return new List<string> { "-f", simples };
     }
 
@@ -439,8 +517,8 @@ public class JanelaPrincipal : Form
         var info = new ProcessStartInfo(CaminhoYtDlp)
         {
             UseShellExecute = false,
-            CreateNoWindow = true,             // sem janela preta
-            RedirectStandardOutput = true,     // lemos a saida para mostrar o progresso
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
@@ -449,13 +527,19 @@ public class JanelaPrincipal : Form
         foreach (var a in argumentos) info.ArgumentList.Add(a);
 
         ultimoErro = null;
+        arquivoFinal = null;
+        arquivoDefinitivo = false;
+        jaExistia = false;
+        cancelado = false;
+        inicioDownload = DateTime.Now;
+
         processo = new Process { StartInfo = info };
         processo.OutputDataReceived += (s, e) => AoReceberLinha(e.Data);
         processo.ErrorDataReceived  += (s, e) => AoReceberLinha(e.Data);
 
         BloquearTela(true);
         DefinirProgresso(0);
-        Status(msgInicio, CorTextoFraco);
+        Status(msgInicio, Visual.TextoFraco);
 
         try
         {
@@ -463,7 +547,7 @@ public class JanelaPrincipal : Form
         }
         catch (Exception ex)
         {
-            Status("Não consegui iniciar o yt-dlp: " + ex.Message, CorErro);
+            Status("não consegui iniciar o yt-dlp: " + ex.Message, Visual.Erro);
             processo = null;
             BloquearTela(false);
             return;
@@ -478,16 +562,75 @@ public class JanelaPrincipal : Form
         processo = null;
         BloquearTela(false);
 
-        if (codigo == 0)
+        if (cancelado)
+        {
+            DefinirProgresso(0);
+            LimparArquivosParciais();
+            Status("download cancelado.", Visual.Aviso);
+        }
+        else if (codigo != 0)
+        {
+            DefinirProgresso(0);
+            Status(ultimoErro ?? $"algo deu errado (código {codigo}). confira o link ou atualize o yt-dlp.", Visual.Erro);
+        }
+        else if (msgOk != null)
         {
             DefinirProgresso(100);
-            Status(msgOk, CorOk);
+            Status(msgOk, Visual.Ok);
         }
         else
         {
-            DefinirProgresso(0);
-            Status(ultimoErro ?? $"Algo deu errado (código {codigo}). Confira o link ou atualize o yt-dlp.", CorErro);
+            DefinirProgresso(100);
+            MostrarResultado();
         }
+    }
+
+    // Mostra o que realmente foi baixado: resolucao/qualidade e tamanho.
+    void MostrarResultado()
+    {
+        string caminho = arquivoFinal;
+        var partes = new List<string>();
+
+        if (tipo == "video")
+        {
+            var m = caminho == null ? Match.Empty : RxResolucao.Match(caminho);
+            if (m.Success) partes.Add(m.Groups[1].Value + "p");
+            if (!temFfmpeg) partes.Add("qualidade limitada (sem ffmpeg)");
+        }
+        else
+        {
+            partes.Add(qualidade switch { "alta" => "mp3 ~245 kbps", "media" => "mp3 ~130 kbps", _ => "mp3 ~65 kbps" });
+        }
+
+        if (caminho != null && File.Exists(caminho))
+        {
+            double mb = new FileInfo(caminho).Length / 1024.0 / 1024.0;
+            partes.Add(mb.ToString("0.#", CultureInfo.GetCultureInfo("pt-BR")) + " MB");
+        }
+
+        string detalhes = partes.Count > 0 ? " · " + string.Join(" · ", partes) : "";
+
+        if (jaExistia)
+            Status("esse arquivo já estava na pasta" + detalhes, Visual.Aviso);
+        else
+            Status("✓ pronto" + detalhes + Environment.NewLine + "salvo em Downloads\\baixae", Visual.Ok);
+    }
+
+    // Apaga os pedacos de arquivo que um download cancelado deixa para tras.
+    void LimparArquivosParciais()
+    {
+        try
+        {
+            foreach (var arquivo in Directory.GetFiles(pastaDownloads))
+            {
+                var info = new FileInfo(arquivo);
+                if (info.LastWriteTime >= inicioDownload.AddSeconds(-2) && RxParcial.IsMatch(info.Name))
+                {
+                    try { info.Delete(); } catch { /* arquivo ainda em uso: ignora */ }
+                }
+            }
+        }
+        catch { }
     }
 
     // Chamado a cada linha que o yt-dlp escreve (em outra thread).
@@ -495,11 +638,27 @@ public class JanelaPrincipal : Form
     {
         if (linha == null) return;
 
+        Match m;
+        if ((m = RxMerger.Match(linha)).Success || (m = RxExtract.Match(linha)).Success)
+        {
+            arquivoFinal = m.Groups[1].Value.Trim();
+            arquivoDefinitivo = true;
+        }
+        else if ((m = RxJaExiste.Match(linha)).Success)
+        {
+            arquivoFinal = m.Groups[1].Value.Trim();
+            jaExistia = true;
+        }
+        else if (!arquivoDefinitivo && (m = RxDestino.Match(linha)).Success)
+        {
+            arquivoFinal = m.Groups[1].Value.Trim();
+        }
+
         if (linha.StartsWith("ERROR:"))
         {
             string msg = linha.Substring(6).Trim();
             if (msg.Length > 160) msg = msg.Substring(0, 160) + "...";
-            ultimoErro = "Erro: " + msg;
+            ultimoErro = "erro: " + msg;
         }
 
         // A tela so pode ser alterada pela thread da janela: por isso o BeginInvoke.
@@ -508,23 +667,23 @@ public class JanelaPrincipal : Form
 
     void AtualizarComLinha(string linha)
     {
-        if (processo == null) return; // o download ja terminou
+        if (processo == null || cancelado) return;
 
-        var m = RegexProgresso.Match(linha);
+        var m = RxProgresso.Match(linha);
         if (m.Success)
         {
             double pct = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
             DefinirProgresso(pct);
-            var v = RegexVelocidade.Match(linha);
-            Status($"Baixando... {pct:0}%" + (v.Success ? $"   ·   {v.Groups[1].Value}" : ""), CorTextoFraco);
+            var v = RxVelocidade.Match(linha);
+            Status($"baixando... {pct:0}%" + (v.Success ? $"  ·  {v.Groups[1].Value}" : ""), Visual.TextoFraco);
         }
         else if (linha.StartsWith("[Merger]"))
         {
-            Status("Juntando áudio e vídeo...", CorTextoFraco);
+            Status("juntando áudio e vídeo...", Visual.TextoFraco);
         }
         else if (linha.StartsWith("[ExtractAudio]"))
         {
-            Status("Convertendo para MP3...", CorTextoFraco);
+            Status("convertendo para mp3...", Visual.TextoFraco);
         }
     }
 }
