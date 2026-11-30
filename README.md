@@ -1,47 +1,51 @@
 # Baixador Simples
 
-Um programa para Windows, feito em **C# com Windows Forms**, que facilita o uso do [yt-dlp](https://github.com/yt-dlp/yt-dlp): cole o link, escolha o formato e a qualidade e clique em **Baixar**.
+Programa para Windows que baixa vídeos e músicas da internet de um jeito fácil: **cole o link, escolha o formato e clique em Baixar.**
 
-Projeto pessoal de estudo. O download em si é feito pelo yt-dlp; este projeto cria a interface gráfica em cima dele.
+Funciona com YouTube e com centenas de outros sites. Por trás, quem faz o download é o [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
-## Funcionalidades
+## O que ele faz
 
-- Vídeo (MP4) ou somente áudio (MP3)
-- Três níveis de qualidade: alta, média (até 720p) e baixa
-- Barra de progresso com porcentagem e velocidade
-- Baixa o yt-dlp oficial automaticamente na primeira execução
-- Avisa quando falta alguma dependência
-- Arquivos salvos em `Downloads\Baixador Simples`
-
-## Requisitos
-
-- Windows 10 ou 11
-- [ffmpeg](https://ffmpeg.org/) (MP3 e vídeo em alta qualidade): `winget install --id Gyan.FFmpeg`
-- [Deno](https://deno.com/) (exigido pelo yt-dlp para o YouTube): `winget install DenoLand.Deno`
+- Baixa **vídeo (MP4)** ou só o **áudio (MP3)**
+- Três qualidades: **Alta**, **Média** e **Baixa**
+- Botão **Colar** para colar o link com um clique
+- Mostra o progresso do download
+- Salva tudo em `Downloads\Baixador Simples`
 
 ## Como usar
 
-Baixe o `BaixadorSimples.exe` na aba **Releases** e execute.
+**1. Baixe o programa**
+Clique em [Releases](../../releases) e baixe o arquivo `BaixadorSimples.exe`.
 
-## Como compilar
-
-Com o [.NET SDK 10](https://dotnet.microsoft.com/) instalado:
+**2. Instale dois programas de apoio (só na primeira vez)**
+Clique com o botão direito no menu Iniciar, abra o **Terminal** e cole estes dois comandos, um de cada vez, apertando Enter:
 
 ```
-dotnet run
+winget install --id Gyan.FFmpeg
+```
+```
+winget install DenoLand.Deno
 ```
 
-Para gerar o executável:
+**3. Abra o `BaixadorSimples.exe`**
+Se aparecer a mensagem *"O Windows protegeu o computador"*, clique em **Mais informações** e depois em **Executar assim mesmo**. Isso é normal em programas pessoais.
+
+**4. Baixe o que quiser**
+Cole o link, escolha o formato e a qualidade e clique em **Baixar**.
+
+## Precisa de
+
+- Windows 10 ou 11
+- Internet
+
+## Para desenvolvedores
+
+Feito em C# (.NET 10, Windows Forms). Para rodar o código: `dotnet run`. Para gerar o `.exe`:
 
 ```
 dotnet publish -c Release -r win-x64 -p:PublishSingleFile=true --self-contained true -p:EnableCompressionInSingleFile=true
 ```
 
-## Como funciona
-
-- `Program.cs`: ponto de entrada, abre a janela.
-- `JanelaPrincipal.cs`: a janela (montagem da tela) e a lógica (monta os argumentos do yt-dlp, roda o processo sem janela, lê a saída e atualiza a barra de progresso).
-
 ## Uso responsável
 
-Baixe apenas conteúdos que você tem direito de baixar e respeite os termos de uso de cada plataforma.
+Baixe apenas o que você tem direito de baixar.
