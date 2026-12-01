@@ -10,7 +10,7 @@
     <RootNamespace>Baixae</RootNamespace>
     <Product>baixaê</Product>
     <Authors>dnirow</Authors>
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
 
     <!-- Privacidade: nao grava no .exe o caminho da pasta onde foi compilado -->
     <DebugType>none</DebugType>

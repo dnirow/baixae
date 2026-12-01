@@ -26,10 +26,11 @@ public class JanelaPrincipal : Form
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "baixae");
     string pastaDownloads = Path.Combine(
         PastaDownloadsDoWindows(), "baixae");
+    Configuracao config = Configuracao.Carregar();
 
-    string CaminhoYtDlp  => Path.Combine(pastaApp, "yt-dlp.exe");
+    string CaminhoYtDlp => Path.Combine(pastaApp, "yt-dlp.exe");
     string FfmpegProprio => Path.Combine(pastaApp, "ffmpeg.exe");
-    string DenoProprio   => Path.Combine(pastaApp, "deno.exe");
+    string DenoProprio => Path.Combine(pastaApp, "deno.exe");
 
     // ---------- Estado ----------
     string tipo = "video";        // "video" ou "audio"
@@ -64,14 +65,14 @@ public class JanelaPrincipal : Form
     readonly List<Control> bloqueaveis = new();
 
     // ---------- Regex para ler o que o yt-dlp escreve ----------
-    static readonly Regex RxProgresso  = new(@"\[download\]\s+(\d+(?:\.\d+)?)%");
+    static readonly Regex RxProgresso = new(@"\[download\]\s+(\d+(?:\.\d+)?)%");
     static readonly Regex RxVelocidade = new(@"at\s+(\S+/s)");
-    static readonly Regex RxMerger     = new(@"^\[Merger\] Merging formats into ""(.+)""$");
-    static readonly Regex RxExtract    = new(@"^\[ExtractAudio\] Destination: (.+)$");
-    static readonly Regex RxDestino    = new(@"^\[download\] Destination: (.+)$");
-    static readonly Regex RxJaExiste   = new(@"^\[download\] (.+) has already been downloaded");
-    static readonly Regex RxResolucao  = new(@"\((\d+)p\)\.\w+$");
-    static readonly Regex RxParcial    = new(@"(\.part|\.ytdl|\.part-Frag\d+.*|\.temp\.\w+|\.f\d+(-\d+)?\.\w+)$");
+    static readonly Regex RxMerger = new(@"^\[Merger\] Merging formats into ""(.+)""$");
+    static readonly Regex RxExtract = new(@"^\[ExtractAudio\] Destination: (.+)$");
+    static readonly Regex RxDestino = new(@"^\[download\] Destination: (.+)$");
+    static readonly Regex RxJaExiste = new(@"^\[download\] (.+) has already been downloaded");
+    static readonly Regex RxResolucao = new(@"\((\d+)p\)\.\w+$");
+    static readonly Regex RxParcial = new(@"(\.part|\.ytdl|\.part-Frag\d+.*|\.temp\.\w+|\.f\d+(-\d+)?\.\w+)$");
 
     public JanelaPrincipal()
     {
@@ -246,8 +247,10 @@ public class JanelaPrincipal : Form
                     AbrirNoNavegador(UrlRepositorio);
                     break;
                 case "pasta":
-                    Directory.CreateDirectory(pastaDownloads);
-                    Process.Start("explorer.exe", pastaDownloads);
+                    var menu = new ContextMenuStrip();
+                    menu.Items.Add("abrir pasta", null, (s2, e2) => AbrirPasta());
+                    menu.Items.Add("escolher outra pasta...", null, (s2, e2) => EscolherPasta());
+                    menu.Show(Cursor.Position);
                     break;
                 default:
                     if (processo == null && File.Exists(CaminhoYtDlp))
@@ -330,12 +333,12 @@ public class JanelaPrincipal : Form
 
         rotuloDica.Text = (tipo, qualidade) switch
         {
-            ("video", "alta")  => "a melhor resolução disponível (até 4K)",
+            ("video", "alta") => "a melhor resolução disponível (até 4K)",
             ("video", "media") => "até 720p, equilíbrio entre qualidade e tamanho",
             ("video", "baixa") => "até 360p, arquivo leve",
-            ("audio", "alta")  => "mp3 ~245 kbps (limitado à qualidade original)",
+            ("audio", "alta") => "mp3 ~245 kbps (limitado à qualidade original)",
             ("audio", "media") => "mp3 ~130 kbps",
-            _                  => "mp3 ~65 kbps, arquivo leve"
+            _ => "mp3 ~65 kbps, arquivo leve"
         };
     }
 
@@ -358,6 +361,52 @@ public class JanelaPrincipal : Form
         botaoBaixar.Text = ocupado ? "cancelar" : "baixar";
     }
 
+        // Abre a pasta de downloads no Explorador de Arquivos.
+    void AbrirPasta()
+    {
+        try
+        {
+            Directory.CreateDirectory(pastaDownloads);
+            Process.Start("explorer.exe", pastaDownloads);
+        }
+        catch (Exception ex)
+        {
+            Status("não consegui abrir a pasta: " + ex.Message, Visual.Erro);
+        }
+    }
+
+    // Deixa o usuário escolher outra pasta e lembra a escolha.
+    void EscolherPasta()
+    {
+        using var dialogo = new FolderBrowserDialog
+        {
+            Description = "escolha onde salvar os downloads",
+            UseDescriptionForTitle = true,
+            SelectedPath = pastaDownloads
+        };
+        if (dialogo.ShowDialog(this) != DialogResult.OK) return;
+
+        string escolhida = dialogo.SelectedPath;
+
+        // Testa se dá para gravar na pasta escolhida
+        try
+        {
+            string teste = Path.Combine(escolhida, ".teste-baixae");
+            File.WriteAllText(teste, "");
+            File.Delete(teste);
+        }
+        catch
+        {
+            Status("não tenho permissão para salvar nessa pasta. escolha outra.", Visual.Erro);
+            return;
+        }
+
+        pastaDownloads = escolhida;
+        config.PastaDownloads = escolhida;
+        config.Salvar();
+        Status("pasta alterada: " + escolhida, Visual.Ok);
+    }
+    
     static void AbrirNoNavegador(string url)
     {
         if (string.IsNullOrEmpty(url)) return;
@@ -370,6 +419,8 @@ public class JanelaPrincipal : Form
     async Task PrepararAsync()
     {
         Directory.CreateDirectory(pastaApp);
+        if (!string.IsNullOrEmpty(config.PastaDownloads))
+            pastaDownloads = config.PastaDownloads;
         Directory.CreateDirectory(pastaDownloads);
         ApagarVersaoAntiga();
 
@@ -391,7 +442,7 @@ public class JanelaPrincipal : Form
 
         var avisos = new List<string>();
         if (!File.Exists(CaminhoYtDlp)) avisos.Add("falta o yt-dlp: sem ele não dá para baixar.");
-        if (!temDeno)   avisos.Add("falta o deno: o youtube pode falhar.");
+        if (!temDeno) avisos.Add("falta o deno: o youtube pode falhar.");
         if (!temFfmpeg) avisos.Add("falta o ffmpeg: sem mp3 e sem alta qualidade.");
 
         if (avisos.Count > 0)
@@ -406,7 +457,7 @@ public class JanelaPrincipal : Form
     void DetectarComponentes()
     {
         temFfmpeg = File.Exists(FfmpegProprio) || AcharNoSistema("ffmpeg.exe") != null;
-        temDeno   = File.Exists(DenoProprio)   || AcharNoSistema("deno.exe") != null;
+        temDeno = File.Exists(DenoProprio) || AcharNoSistema("deno.exe") != null;
     }
 
     // Pergunta ao Windows onde fica a pasta Downloads de verdade
@@ -696,9 +747,9 @@ public class JanelaPrincipal : Form
         {
             string formato = qualidade switch
             {
-                "alta"  => "bv*+ba/b",
+                "alta" => "bv*+ba/b",
                 "media" => "bv*[height<=720]+ba/b[height<=720]/b",
-                _       => "bv*[height<=360]+ba/b[height<=360]/w"
+                _ => "bv*[height<=360]+ba/b[height<=360]/w"
             };
             return new List<string> { "-f", formato, "--merge-output-format", "mp4" };
         }
@@ -733,7 +784,7 @@ public class JanelaPrincipal : Form
 
         processo = new Process { StartInfo = info };
         processo.OutputDataReceived += (s, e) => AoReceberLinha(e.Data);
-        processo.ErrorDataReceived  += (s, e) => AoReceberLinha(e.Data);
+        processo.ErrorDataReceived += (s, e) => AoReceberLinha(e.Data);
 
         BloquearTela(true);
         DefinirProgresso(0);
@@ -811,7 +862,7 @@ public class JanelaPrincipal : Form
         if (jaExistia)
             Status("esse arquivo já estava na pasta" + detalhes, Visual.Aviso);
         else
-            Status("✓ pronto" + detalhes + Environment.NewLine + "salvo em "+ pastaDownloads, Visual.Ok);
+            Status("✓ pronto" + detalhes + Environment.NewLine + "salvo em " + pastaDownloads, Visual.Ok);
     }
 
     // Apaga os pedacos de arquivo que um download cancelado deixa para tras.
