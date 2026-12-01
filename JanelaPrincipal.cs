@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -23,8 +24,8 @@ public class JanelaPrincipal : Form
     // O yt-dlp fica em AppData\Local\baixae; os arquivos vao para Downloads\baixae.
     readonly string pastaApp = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "baixae");
-    readonly string pastaDownloads = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "baixae");
+    string pastaDownloads = Path.Combine(
+        PastaDownloadsDoWindows(), "baixae");
 
     string CaminhoYtDlp  => Path.Combine(pastaApp, "yt-dlp.exe");
     string FfmpegProprio => Path.Combine(pastaApp, "ffmpeg.exe");
@@ -408,6 +409,21 @@ public class JanelaPrincipal : Form
         temDeno   = File.Exists(DenoProprio)   || AcharNoSistema("deno.exe") != null;
     }
 
+    // Pergunta ao Windows onde fica a pasta Downloads de verdade
+    // (ela pode ter sido movida para outro disco, por exemplo).
+    static string PastaDownloadsDoWindows()
+    {
+        var idDownloads = new Guid("374DE290-123F-4565-9164-39C4925E467B");
+        if (SHGetKnownFolderPath(idDownloads, 0, IntPtr.Zero, out string caminho) == 0)
+            return caminho;
+
+        // Se der errado, usa o caminho padrao
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHGetKnownFolderPath(
+        [MarshalAs(UnmanagedType.LPStruct)] Guid rfid, uint dwFlags, IntPtr hToken, out string pszPath);
     static string AcharNoSistema(string arquivo)
     {
         var pastas = (Environment.GetEnvironmentVariable("PATH") ?? "")
@@ -795,7 +811,7 @@ public class JanelaPrincipal : Form
         if (jaExistia)
             Status("esse arquivo já estava na pasta" + detalhes, Visual.Aviso);
         else
-            Status("✓ pronto" + detalhes + Environment.NewLine + "salvo em Downloads\\baixae", Visual.Ok);
+            Status("✓ pronto" + detalhes + Environment.NewLine + "salvo em "+ pastaDownloads, Visual.Ok);
     }
 
     // Apaga os pedacos de arquivo que um download cancelado deixa para tras.
