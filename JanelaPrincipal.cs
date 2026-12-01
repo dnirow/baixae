@@ -53,6 +53,8 @@ public class JanelaPrincipal : Form
     // ---------- Controles ----------
     Panel caixaLink;
     TextBox campoLink;
+    TextBox campoInicio;
+    TextBox campoFim;
     BotaoPilula botaoBaixar;
     Label rotuloDica;
     Label rotuloStatus;
@@ -81,7 +83,7 @@ public class JanelaPrincipal : Form
         AutoScaleMode = AutoScaleMode.Dpi;
 
         Text = "baixaê";
-        ClientSize = new Size(540, 530);
+        ClientSize = new Size(540, 580);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -189,15 +191,20 @@ public class JanelaPrincipal : Form
             TextAlign = ContentAlignment.MiddleCenter
         };
         Controls.Add(rotuloDica);
+        // Trecho (opcional): baixar só uma parte do vídeo
+        Rotulo("trecho (opcional)", 42, 362);
+        campoInicio = CampoTempo("ex: 1:30", 200, 354);
+        Controls.Add(new Label { Text = "até", Font = Visual.Mono(8.5F), ForeColor = Visual.TextoFraco, Location = new Point(332, 362), AutoSize = true });
+        campoFim = CampoTempo("ex: 2:45", 380, 354);
 
         // Botao principal (vira "cancelar" durante o download)
-        botaoBaixar = Pilula("baixar", 40, 352, 460, 48);
+        botaoBaixar = Pilula("baixar", 40, 402, 460, 48);
         botaoBaixar.Destaque = true;
         botaoBaixar.Font = Visual.Mono(11F, FontStyle.Bold);
         botaoBaixar.Click += async (s, e) => await AoClicarBaixarAsync();
 
         // Barra de progresso
-        trilhoProgresso = new Panel { Location = new Point(40, 416), Size = new Size(460, 4), BackColor = Visual.Pilula };
+        trilhoProgresso = new Panel { Location = new Point(40, 466), Size = new Size(460, 4), BackColor = Visual.Pilula };
         barraProgresso = new Panel { Location = new Point(0, 0), Size = new Size(0, 4), BackColor = Visual.Branco };
         trilhoProgresso.Controls.Add(barraProgresso);
         Controls.Add(trilhoProgresso);
@@ -206,14 +213,14 @@ public class JanelaPrincipal : Form
         {
             Font = Visual.Mono(8.5F),
             ForeColor = Visual.TextoFraco,
-            Location = new Point(40, 428),
+            Location = new Point(40, 478),
             Size = new Size(460, 36),
             TextAlign = ContentAlignment.TopCenter
         };
         Controls.Add(rotuloStatus);
 
         // Aviso de versao nova (escondido ate existir uma)
-        linkNovaVersao = Link("", 0, 466, Visual.Aviso);
+        linkNovaVersao = Link("", 0, 516, Visual.Aviso);
         linkNovaVersao.AutoSize = false;
         linkNovaVersao.Size = new Size(540, 20);
         linkNovaVersao.TextAlign = ContentAlignment.MiddleCenter;
@@ -221,7 +228,7 @@ public class JanelaPrincipal : Form
         linkNovaVersao.LinkClicked += async (s, e) => await AtualizarAppAsync();
 
         // Rodape: assinatura + cafe | abrir pasta + atualizar
-        var assinatura = Link("feito por dnirow · ☕ me paga um café", 40, 498, Visual.TextoFraco);
+        var assinatura = Link("feito por dnirow · ☕ me paga um café", 40, 548, Visual.TextoFraco);
         assinatura.Links.Clear();
         assinatura.Links.Add(10, 6, "perfil");
         int inicioCafe = assinatura.Text.IndexOf('☕');
@@ -232,7 +239,7 @@ public class JanelaPrincipal : Form
             else using (var cafe = new JanelaCafe()) cafe.ShowDialog(this);
         };
 
-        linkAtualizar = Link("github · pasta · yt-dlp", 0, 498, Visual.TextoFraco);
+        linkAtualizar = Link("github · pasta · yt-dlp", 0, 548, Visual.TextoFraco);
         linkAtualizar.Links.Clear();
         linkAtualizar.Links.Add(0, 6, "github");
         linkAtualizar.Links.Add(9, 5, "pasta");
@@ -271,6 +278,25 @@ public class JanelaPrincipal : Form
         using var caminho = Visual.Arredondado(r, 12);
         using var caneta = new Pen(cor, 1.5F);
         g.DrawPath(caneta, caminho);
+    }
+
+    // Cria um campo pequeno para digitar um tempo (ex: 1:30).
+    TextBox CampoTempo(string dica, int x, int y)
+    {
+        var campo = new TextBox
+        {
+            PlaceholderText = dica,
+            Font = Visual.Mono(10F),
+            BackColor = Visual.Pilula,
+            ForeColor = Visual.Branco,
+            BorderStyle = BorderStyle.FixedSingle,
+            TextAlign = HorizontalAlignment.Center,
+            Location = new Point(x, y),
+            Width = 120
+        };
+        Controls.Add(campo);
+        bloqueaveis.Add(campo);   // fica desativado durante o download
+        return campo;
     }
 
     Label Rotulo(string texto, int x, int y)
@@ -361,7 +387,7 @@ public class JanelaPrincipal : Form
         botaoBaixar.Text = ocupado ? "cancelar" : "baixar";
     }
 
-        // Abre a pasta de downloads no Explorador de Arquivos.
+    // Abre a pasta de downloads no Explorador de Arquivos.
     void AbrirPasta()
     {
         try
@@ -406,7 +432,7 @@ public class JanelaPrincipal : Form
         config.Salvar();
         Status("pasta alterada: " + escolhida, Visual.Ok);
     }
-    
+
     static void AbrirNoNavegador(string url)
     {
         if (string.IsNullOrEmpty(url)) return;
@@ -713,11 +739,27 @@ public class JanelaPrincipal : Form
         if (tipo == "audio" && !temFfmpeg) { Status("para mp3 é preciso o ffmpeg. feche e abra o app para instalar.", Visual.Aviso); return; }
 
         var argumentos = MontarArgumentos();
+
+        // Trecho (opcional)
+        string inicio = campoInicio.Text.Trim();
+        string fim = campoFim.Text.Trim();
+        bool temTrecho = inicio != "" || fim != "";
+
+        if (temTrecho)
+        {
+            if (!temFfmpeg) { Status("para baixar um trecho é preciso o ffmpeg.", Visual.Aviso); return; }
+            if (inicio == "") inicio = "0";      // sem início = desde o começo
+            if (fim == "") fim = "inf";          // sem fim = até o final
+            argumentos.Add("--download-sections");
+            argumentos.Add("*" + inicio + "-" + fim);
+            argumentos.Add("--force-keyframes-at-cuts");   // corte exato no segundo
+        }
         argumentos.Add("--no-playlist");
         argumentos.Add("--newline");
         argumentos.Add("-o");
         // No video, a resolucao entra no nome (ex.: "Musica (720p).mp4").
-        string modeloNome = tipo == "video" ? "%(title)s (%(height)sp).%(ext)s" : "%(title)s.%(ext)s";
+        string sufixo = temTrecho ? " [trecho " + inicio.Replace(":", ".") + " a " + (fim == "inf" ? "fim" : fim.Replace(":", ".")) + "]" : "";
+        string modeloNome = tipo == "video" ? "%(title)s" + sufixo + " (%(height)sp).%(ext)s" : "%(title)s" + sufixo + ".%(ext)s";
         argumentos.Add(Path.Combine(pastaDownloads, modeloNome));
         if (File.Exists(FfmpegProprio))
         {
