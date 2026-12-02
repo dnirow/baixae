@@ -182,6 +182,12 @@ public class JanelaPrincipal : Form
         botoesQualidade.Add(Opcao("média", "media", 196, 278, 148, false));
         botoesQualidade.Add(Opcao("baixa", "baixa", 352, 278, 148, false));
 
+        // Link para as opções avançadas, na linha do rótulo "qualidade"
+        var linkAvancado = Link("⚙ avançado", 0, 256, Visual.TextoFraco);
+        linkAvancado.Left = 500 - linkAvancado.PreferredWidth;
+        linkAvancado.LinkClicked += (s, e) => AbrirAvancado();
+        bloqueaveis.Add(linkAvancado);
+
         rotuloDica = new Label
         {
             Font = Visual.Mono(8.5F),
@@ -356,6 +362,19 @@ public class JanelaPrincipal : Form
     {
         foreach (var b in botoesTipo) b.Selecionado = (string)b.Tag == tipo;
         foreach (var b in botoesQualidade) b.Selecionado = (string)b.Tag == qualidade;
+        botoesTipo[1].Text = "áudio (" + config.FormatoAudio + ")";
+                // O botão de vídeo mostra o que está diferente do padrão
+        var extrasVideo = new List<string>();
+        if (config.Resolucao != "") extrasVideo.Add("até " + config.Resolucao + "p");
+        if (config.FormatoVideo != "mp4") extrasVideo.Add(config.FormatoVideo);
+        if (config.Compatibilidade) extrasVideo.Add("h.264");
+        botoesTipo[0].Text = extrasVideo.Count > 0 ? "vídeo (" + string.Join(" · ", extrasVideo) + ")" : "vídeo";
+        
+        // Os botões de qualidade só ficam ativos quando fazem diferença
+        bool botoesValem = tipo == "video"
+            ? config.Resolucao == ""
+            : config.FormatoAudio != "flac" && config.FormatoAudio != "wav" && config.FormatoAudio != "original";
+        foreach (var b in botoesQualidade) b.Enabled = botoesValem;
 
         rotuloDica.Text = (tipo, qualidade) switch
         {
@@ -366,6 +385,14 @@ public class JanelaPrincipal : Form
             ("audio", "media") => "mp3 ~130 kbps",
             _ => "mp3 ~65 kbps, arquivo leve"
         };
+
+        // Avisa quando o modo avançado está mudando algo
+                if (tipo == "video" && config.Resolucao != "")
+            rotuloDica.Text = "⚙ resolução definida no avançado: até " + config.Resolucao + "p";
+        else if (tipo == "video" && (config.FormatoVideo != "mp4" || config.Compatibilidade))
+            rotuloDica.Text = "⚙ avançado ativo: veja as opções avançadas";
+        else if (tipo == "audio" && config.FormatoAudio != "mp3")
+            rotuloDica.Text = "⚙ avançado: áudio em " + config.FormatoAudio;
     }
 
     void Status(string texto, Color cor)
@@ -385,9 +412,18 @@ public class JanelaPrincipal : Form
         foreach (var c in bloqueaveis) c.Enabled = !ocupado;
         linkAtualizar.Enabled = !ocupado;
         botaoBaixar.Text = ocupado ? "cancelar" : "baixar";
+                if (!ocupado) AtualizarSelecao();
     }
 
     // Abre a pasta de downloads no Explorador de Arquivos.
+    // Abre a janela de opções avançadas.
+    void AbrirAvancado()
+    {
+        using var janela = new JanelaAvancado(config);
+        if (janela.ShowDialog(this) == DialogResult.OK)
+            AtualizarSelecao();
+    }
+
     void AbrirPasta()
     {
         try
@@ -776,29 +812,58 @@ public class JanelaPrincipal : Form
         await RodarYtDlpAsync(argumentos, "lendo o link...", null);
     }
 
-    // Traduz as escolhas em opcoes do yt-dlp.
+    // Traduz as escolhas (botões + modo avançado) em opções do yt-dlp.
     List<string> MontarArgumentos()
     {
+        // ---------- ÁUDIO ----------
         if (tipo == "audio")
         {
             string q = qualidade switch { "alta" => "0", "media" => "5", _ => "9" };
-            return new List<string> { "-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", q };
-        }
+            string formatoAudio = config.FormatoAudio;
 
-        if (temFfmpeg)
-        {
-            string formato = qualidade switch
+            // "original": só extrai o áudio, sem converter
+            if (formatoAudio == "original")
+                return new List<string> { "-f", "ba/b", "-x" };
+
+            var argsAudio = new List<string> { "-f", "ba/b", "-x", "--audio-format", formatoAudio };
+
+            // flac e wav não têm "qualidade": são sem perda
+            if (formatoAudio != "flac" && formatoAudio != "wav")
             {
-                "alta" => "bv*+ba/b",
-                "media" => "bv*[height<=720]+ba/b[height<=720]/b",
-                _ => "bv*[height<=360]+ba/b[height<=360]/w"
-            };
-            return new List<string> { "-f", formato, "--merge-output-format", "mp4" };
+                argsAudio.Add("--audio-quality");
+                argsAudio.Add(q);
+            }
+            return argsAudio;
         }
 
-        // Sem ffmpeg: so formatos que ja vem com audio e video juntos.
-        string simples = qualidade switch { "alta" => "b", "media" => "b[height<=720]/b", _ => "b[height<=360]/w" };
-        return new List<string> { "-f", simples };
+        // ---------- VÍDEO ----------
+        // Limite de altura: o do modo avançado ou o dos botões
+        string limite = config.Resolucao != ""
+            ? config.Resolucao
+            : qualidade switch { "media" => "720", "baixa" => "360", _ => "" };
+        string filtro = limite == "" ? "" : "[height<=" + limite + "]";
+
+        if (!temFfmpeg)
+            return new List<string> { "-f", "b" + filtro + "/b" };
+
+        // webm só aceita certos formatos: pede as versões webm do vídeo e do áudio
+        bool webm = config.FormatoVideo == "webm" && !config.Compatibilidade;
+        string video = webm ? "bv*[ext=webm]" : "bv*";
+        string audio = webm ? "ba[ext=webm]" : "ba";
+
+        var argsVideo = new List<string>
+        {
+            "-f", video + filtro + "+" + audio + "/b" + filtro + "/b",
+            "--merge-output-format", webm ? "webm" : (config.FormatoVideo == "mkv" ? "mkv" : "mp4")
+        };
+
+        // Máxima compatibilidade: prefere H.264 + AAC, que abre em qualquer lugar
+        if (config.Compatibilidade)
+        {
+            argsVideo.Add("-S");
+            argsVideo.Add("vcodec:h264,acodec:aac");
+        }
+        return argsVideo;
     }
 
     async Task RodarYtDlpAsync(List<string> argumentos, string msgInicio, string msgOk)
@@ -890,7 +955,7 @@ public class JanelaPrincipal : Form
         }
         else
         {
-            partes.Add(qualidade switch { "alta" => "mp3 ~245 kbps", "media" => "mp3 ~130 kbps", _ => "mp3 ~65 kbps" });
+            partes.Add(config.FormatoAudio != "mp3" ? config.FormatoAudio : qualidade switch { "alta" => "mp3 ~245 kbps", "media" => "mp3 ~130 kbps", _ => "mp3 ~65 kbps" });
         }
 
         if (caminho != null && File.Exists(caminho))

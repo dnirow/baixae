@@ -7,7 +7,10 @@ class Configuracao
 {
     // O que queremos lembrar
     public string PastaDownloads { get; set; }
-
+    public string Resolucao { get; set; } = "";
+    public string FormatoVideo { get; set; } = "mp4";
+    public string FormatoAudio { get; set; } = "mp3";
+    public bool Compatibilidade { get; set; }
     static string Caminho => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "baixae", "config.json");
 
