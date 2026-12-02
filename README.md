@@ -28,7 +28,7 @@ Funciona com YouTube e com centenas de outros sites. Por trás, quem faz o downl
 ## Como usar
 
 **1. Baixe o programa**
-Clique em [Releases](../../releases) e baixe o arquivo `Baixae.exe`.
+Clique em [Releases](../../releases/latest) e baixe o arquivo `Baixae.exe`.
 
 **2. Abra o `Baixae.exe`**
 Se aparecer *"O Windows protegeu o computador"*, clique em **Mais informações** e depois em **Executar assim mesmo**. Isso aparece porque o programa não tem assinatura digital paga, o que é normal em projetos pessoais.
