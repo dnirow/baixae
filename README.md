@@ -15,13 +15,15 @@ Funciona com YouTube e com centenas de outros sites. Por trás, quem faz o downl
   | **média** | até 720p | ~130 kbps |
   | **baixa** | até 360p | ~65 kbps |
 
+- **Baixa só um trecho:** preencha início e fim (ex: `1:30` até `2:45`)
+- **Modo avançado (⚙):** resolução máxima, formato de vídeo (mp4, mkv, webm), compatibilidade máxima (H.264) e formato de áudio (mp3, m4a, opus, flac, wav ou original, sem conversão)
 - Mostra no final **o que foi baixado** (ex.: `1080p · 93 MB`)
-- Botão **colar** e botão **cancelar**
+- Botões de **colar** e **cancelar**
+- **Escolha onde salvar:** por padrão vai para `Downloads\baixae`; clique em **pasta** no rodapé para mudar
 - Instala sozinho o que precisa, **pedindo permissão**
 - **Atualiza com um clique** quando sai versão nova
-- Salva tudo em `Downloads\baixae`
 
-> O áudio nunca fica melhor que o original do site. A opção "alta" garante que nada se perca na conversão.
+> O áudio nunca fica melhor que o original do site. Para a qualidade máxima, use o formato **original** no modo avançado.
 
 ## Como usar
 
@@ -35,7 +37,7 @@ Se aparecer *"O Windows protegeu o computador"*, clique em **Mais informações*
 O baixaê precisa de 3 componentes gratuitos e de código aberto: **yt-dlp** (faz os downloads), **ffmpeg** (junta áudio e vídeo e converte para MP3) e **deno** (necessário para o YouTube). Ele mostra o que falta e pede sua permissão antes de baixar. Se você já tiver algum deles instalado, ele usa o seu.
 
 **4. Baixe o que quiser**
-Cole o link, escolha o formato e a qualidade e clique em **baixar**.
+Cole o link, escolha o formato e a qualidade e clique em **baixar**. Quer só uma parte? Preencha o **trecho**. Quer mais controle? Clique em **⚙ avançado**.
 
 ## Como atualizar
 
@@ -73,5 +75,7 @@ git push origin v1.3.0
 Baixe apenas o que você tem direito de baixar.
 
 ---
+
+Visual inspirado no [cobalt](https://github.com/imputnet/cobalt).
 
 feito por [dnirow](https://github.com/dnirow)
